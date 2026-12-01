@@ -96,12 +96,12 @@ tracks:
       :{release_inc} --os-name rhel
     - git-bloom-generate -y rosdynrpm --prefix release/:{ros_distro} :{ros_distro}
       -i :{release_inc} --require-os fedora rhel
-    devel_branch: rolling
+    devel_branch: lyrical
     last_version: 3.26.30
     name: upstream
     patches: null
     release_inc: '3'
-    release_repo_url: null
+    release_repo_url: git@github.com:ros2-gbp/qml_ros2_plugin-release.git
     release_tag: :{version}
     ros_distro: lyrical
     vcs_type: git
