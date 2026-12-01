@@ -1,3 +1,26 @@
+## qml_ros2_plugin (lyrical) - 4.26.120-1
+
+The packages in the `qml_ros2_plugin` repository were released into the `lyrical` distro by running `/usr/bin/bloom-release --rosdistro lyrical qml_ros2_plugin --edit-track` on `Tue, 01 Dec 2026 10:54:53 -0000`
+
+The `qml_ros2_plugin` package was released.
+
+Version of package(s) in repository `qml_ros2_plugin`:
+
+- upstream repository: https://github.com/StefanFabian/qml_ros2_plugin.git
+- release repository: https://github.com/ros2-gbp/qml_ros2_plugin-release.git
+- rosdistro version: `3.26.30-3`
+- old version: `3.26.30-3`
+- new version: `4.26.120-1`
+
+Versions of tools used:
+
+- bloom version: `0.14.4`
+- catkin_pkg version: `1.1.1`
+- rosdep version: `0.27.0`
+- rosdistro version: `1.1.0`
+- vcstools version: `0.1.42`
+
+
 ## qml_ros2_plugin (jazzy) - 2.26.120-1
 
 The packages in the `qml_ros2_plugin` repository were released into the `jazzy` distro by running `/usr/bin/bloom-release --rosdistro jazzy qml_ros2_plugin` on `Tue, 01 Dec 2026 10:24:58 -0000`
