@@ -2,6 +2,16 @@
 Changelog for package qml_ros2_plugin
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+2.26.120 (2026-12-01)
+---------------------
+* Abort open action goals on destroy. (`#22 <https://github.com/StefanFabian/qml_ros2_plugin/issues/22>`_)
+* Added action and service server.
+* Reset message when subscription topic changes.
+* YAML string conversion fix.
+* Added topic to logging when failed to create publisher or subscription.
+* Small documentation fixes. (`#15 <https://github.com/StefanFabian/qml_ros2_plugin/issues/15>`_)
+* Contributors: Stefan Fabian
+
 2.26.30 (2026-03-10)
 --------------------
 * Fixed yaml conversion not handling QJSValue correctly.
