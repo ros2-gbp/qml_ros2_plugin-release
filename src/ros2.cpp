@@ -2,10 +2,10 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 #include "qml_ros2_plugin/ros2.hpp"
+#include "logging.hpp"
 #include "qml_ros2_plugin/action_client.hpp"
 #include "qml_ros2_plugin/babel_fish_dispenser.hpp"
 #include "qml_ros2_plugin/conversion/message_conversions.hpp"
-#include "qml_ros2_plugin/helpers/logging.hpp"
 #include "qml_ros2_plugin/publisher.hpp"
 #include "qml_ros2_plugin/qos.hpp"
 #include "qml_ros2_plugin/service_client.hpp"
@@ -14,6 +14,8 @@
 #include <QCoreApplication>
 #include <QHostInfo>
 #include <QJSEngine>
+#include <chrono>
+#include <rcl/validate_topic_name.h>
 #include <rcl_action/graph.h>
 #include <thread>
 
@@ -87,9 +89,19 @@ void Ros2Qml::init( const QString &name, const QStringList &argv, Ros2InitOption
     p_args[i] = args[i].c_str();
   }
   QML_ROS2_PLUGIN_DEBUG( "Initializing QML Ros2 with args: %s", arg_debug_string.c_str() );
+  rclcpp::InitOptions init_options = options ? options->rclcppInitOptions() : rclcpp::InitOptions();
+
+  // Remember the arguments so an ActionServer can lazily initialize the global default context if
+  // and when one is actually created (see ensureGlobalDefaultContextInitialized).
+  init_args_ = args;
+  global_context_init_options_ = init_options;
+
+  // Our own context hosts the node but must not initialize logging again (that would warn about
+  // double initialization when embedded in an application that already set it up).
+  init_options.auto_initialize_logging( false );
   context_ = rclcpp::Context::make_shared();
-  context_->init( argc, p_args.data(),
-                  options ? options->rclcppInitOptions() : rclcpp::InitOptions() );
+  context_->init( argc, p_args.data(), init_options );
+
   rclcpp::NodeOptions node_options;
   node_options.context( context_ );
 #if RCLCPP_VERSION_MAJOR >= 28
@@ -99,26 +111,55 @@ void Ros2Qml::init( const QString &name, const QStringList &argv, Ros2InitOption
   node_ = rclcpp::Node::make_shared( name.toStdString(), node_namespace, node_options );
   rclcpp::ExecutorOptions executor_options;
   executor_options.context = context_;
-  // StaticSingleThreadedExecutor may be a bit faster but will keep a reference to the subscription
-  // and therefore not unsubscribe if the subscription is reset.
+  // Must be the dynamic SingleThreadedExecutor:
+  //  - StaticSingleThreadedExecutor keeps a reference to the subscription and therefore would not
+  //    unsubscribe when the subscription is reset.
+  //  - EventsExecutor fails to register an action server (a Waitable) that is added after a previous
+  //    action server was removed, so its goals are never dispatched (goal requests silently dropped).
   auto executor = rclcpp::executors::SingleThreadedExecutor::make_unique( executor_options );
   executor->add_node( node_ );
   emit initialized();
 
+  executor_running_ = true;
   executor_thread_ = std::thread( [this, exec = std::move( executor )]() {
-    while ( !is_shutdown_ ) { exec->spin_some(); }
+    exec->spin();
+    executor_running_ = false;
   } );
   QML_ROS2_PLUGIN_DEBUG( "QML Ros2 initialized." );
 }
 
+void Ros2Qml::ensureGlobalDefaultContextInitialized()
+{
+  // rclcpp_action's goal-expiry thread sleeps on the global default context (it hardcodes it instead
+  // of the node's context), so an ActionServer added to the executor needs it valid. Only ensure it
+  // is valid and never tear it down: an embedding application may rely on the default context.
+  auto global_context = rclcpp::contexts::get_global_default_context();
+  if ( global_context->is_valid() )
+    return;
+  std::vector<const char *> p_args( init_args_.size() );
+  for ( size_t i = 0; i < init_args_.size(); ++i ) p_args[i] = init_args_[i].c_str();
+  global_context->init( static_cast<int>( init_args_.size() ), p_args.data(),
+                        global_context_init_options_ );
+}
+
 void Ros2Qml::shutdown()
 {
+  if ( context_ == nullptr )
+    return;
   QML_ROS2_PLUGIN_DEBUG( "Shutting down Ros2Qml..." );
   emit aboutToShutdown();
-  is_shutdown_ = true;
-  if ( executor_thread_.joinable() )
-    executor_thread_.join();
   rclcpp::shutdown( context_, "Shutting down Ros2Qml." );
+  if ( executor_thread_.joinable() ) {
+    // A goal/cancel callback may be blocked in a Qt::BlockingQueuedConnection waiting for this
+    // (GUI) thread; pump the event loop so it can complete and the executor can exit. A bare join()
+    // would deadlock against it. The executor keeps the entity alive while executing it, so
+    // resetting a server in aboutToShutdown above does not free an in-flight callback.
+    while ( executor_running_.load() ) {
+      QCoreApplication::processEvents();
+      std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+    }
+    executor_thread_.join();
+  }
   node_ = nullptr;
   context_ = nullptr;
   QML_ROS2_PLUGIN_DEBUG( "Ros2Qml shut down." );
@@ -152,6 +193,9 @@ QStringList Ros2Qml::queryTopics( const QString &datatype ) const
   QStringList result;
   std::string std_datatype = toFullyQualifiedDatatype( datatype.toStdString() );
   for ( const auto &[topic, types] : topics_and_types ) {
+    if ( topic.find( "/_action/" ) != std::string::npos ) {
+      continue;
+    }
     if ( !std_datatype.empty() &&
          std::find( types.begin(), types.end(), std_datatype ) == types.end() )
       continue;
@@ -433,6 +477,20 @@ QString Ros2QmlSingletonWrapper::getNamespace()
   if ( !isInitialized() )
     return {};
   return QString::fromStdString( Ros2Qml::getInstance().node()->get_namespace() );
+}
+
+bool Ros2QmlSingletonWrapper::isValidTopic( const QString &topic ) const
+{
+  int validation_result;
+  size_t invalid_index;
+  rcl_ret_t ret =
+      rcl_validate_topic_name( topic.toStdString().c_str(), &validation_result, &invalid_index );
+  if ( ret != RCL_RET_OK ) {
+    QML_ROS2_PLUGIN_ERROR( "Failed to validate topic name '%s': %s", topic.toStdString().c_str(),
+                           rcl_get_error_string().str );
+    return false;
+  }
+  return validation_result == RCL_TOPIC_NAME_VALID;
 }
 
 QStringList Ros2QmlSingletonWrapper::queryTopics( const QString &datatype ) const

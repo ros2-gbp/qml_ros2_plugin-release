@@ -15,6 +15,7 @@
 #include <QObject>
 #include <QTimer>
 
+#include <atomic>
 #include <rclcpp/rclcpp.hpp>
 #include <ros_babel_fish/babel_fish.hpp>
 
@@ -155,6 +156,14 @@ public:
    */
   QVariant createEmptyActionGoal( const QString &datatype ) const;
 
+  /*!
+   * Ensures the global default context is valid, initializing it (only if not already valid) with
+   * the arguments passed to init. rclcpp_action's goal-expiry thread sleeps on the global default
+   * context rather than the node's, so an ActionServer needs it valid before being added to the
+   * executor. Call before creating an action server. No-op until init() has been called.
+   */
+  void ensureGlobalDefaultContextInitialized();
+
   //! Increases the dependant counter.
   void registerDependant();
 
@@ -173,11 +182,15 @@ signals:
 
 private:
   std::thread executor_thread_;
+  std::atomic<bool> executor_running_{ false };
   std::shared_ptr<rclcpp::Context> context_;
   std::shared_ptr<rclcpp::Node> node_;
   ros_babel_fish::BabelFish babel_fish_;
   std::atomic<int> count_wrappers;
-  std::atomic<bool> is_shutdown_{ false };
+  // Arguments and options used by init, kept so an ActionServer can lazily initialize the global
+  // default context (see ensureGlobalDefaultContextInitialized).
+  std::vector<std::string> init_args_;
+  rclcpp::InitOptions global_context_init_options_;
 };
 
 class Ros2QmlSingletonWrapper : public QObject
@@ -220,7 +233,7 @@ public:
   //! Creates a QoS wrapper with the settings for SystemDefaults from rclcpp.
   Q_INVOKABLE qml_ros2_plugin::QoSWrapper SystemDefaultsQoS();
 
-  //! @copydoc Ros2Qml::isRosInitialized
+  //! @copydoc Ros2Qml::isInitialized
   Q_INVOKABLE bool isInitialized() const;
 
   //! @copydoc Ros2Qml::init(const QString &, Ros2InitOptions)
@@ -243,6 +256,9 @@ public:
 
   //! Returns the namespace of the node. Returns empty string before ROS node was initialized.
   Q_INVOKABLE QString getNamespace();
+
+  //! Returns true if the given topic name is valid, false otherwise.
+  Q_INVOKABLE bool isValidTopic( const QString &topic ) const;
 
   //! @copydoc Ros2Qml::queryTopics
   Q_INVOKABLE QStringList queryTopics( const QString &datatype = QString() ) const;
@@ -330,10 +346,10 @@ public:
                                         quint32 queue_size = 10 );
 
   /*!
-   * Creates a Subscriber to createSubscription to ROS messages.
+   * Creates a Subscriber to subscribe to ROS messages.
    * Convenience function to create a subscriber in a single line.
    *
-   * @param topic The topic to createSubscription to.
+   * @param topic The topic to subscribe to.
    * @param qos The QoS settings for the subscription.
    * @return A Subscriber instance.
    */
@@ -347,10 +363,10 @@ public:
   Q_INVOKABLE QObject *createSubscription( const QString &topic, quint32 queue_size = 1 );
 
   /*!
-   * Creates a Subscriber to createSubscription to ROS messages.
+   * Creates a Subscriber to subscribe to ROS messages.
    * Convenience function to create a subscriber in a single line.
    *
-   * @param topic The topic to createSubscription to.
+   * @param topic The topic to subscribe to.
    * @param message_type The type of the messages to subscribe to on the topic.
    * @param queue_size The maximum number of incoming messages to be queued for processing.
    * @return A Subscriber instance.

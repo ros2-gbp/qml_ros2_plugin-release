@@ -2,8 +2,10 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 #include "qml_ros2_plugin/service_client.hpp"
+#include "logging.hpp"
 #include "qml_ros2_plugin/babel_fish_dispenser.hpp"
 #include "qml_ros2_plugin/conversion/message_conversions.hpp"
+#include "qml_ros2_plugin/helpers/callback_registry.hpp"
 #include "qml_ros2_plugin/helpers/logging.hpp"
 #include "qml_ros2_plugin/ros2.hpp"
 
@@ -19,6 +21,9 @@ ServiceClient::ServiceClient( QString name, QString type, const QoSWrapper &qos 
     : qos_( qos ), name_( std::move( name ) ), service_type_( std::move( type ) )
 {
   babel_fish_ = BabelFishDispenser::getBabelFish();
+  connect_timer_.setInterval( 16 );
+  connect_timer_.setSingleShot( false );
+  connect( &connect_timer_, &QTimer::timeout, this, &ServiceClient::checkServiceReady );
 }
 
 ServiceClient::~ServiceClient()
@@ -39,10 +44,15 @@ void ServiceClient::onRos2Initialized()
     QML_ROS2_PLUGIN_ERROR( "Could not create ServiceClient: %s", ex.what() );
     client_ = nullptr;
     return;
+  } catch ( std::exception &ex ) {
+    QML_ROS2_PLUGIN_ERROR( "Could not create ServiceClient: %s", ex.what() );
+    client_ = nullptr;
+    return;
+  } catch ( ... ) {
+    QML_ROS2_PLUGIN_ERROR( "Could not create ServiceClient: Unknown error." );
+    client_ = nullptr;
+    return;
   }
-  connect_timer_.setInterval( 16 );
-  connect_timer_.setSingleShot( false );
-  connect( &connect_timer_, &QTimer::timeout, this, &ServiceClient::checkServiceReady );
   connect_timer_.start();
 }
 
@@ -70,8 +80,8 @@ void ServiceClient::checkServiceReady()
     }
     return;
   }
+  QML_ROS2_PLUGIN_DEBUG( "Service '%s' is ready.", name_.toStdString().c_str() );
   connect_timer_.stop();
-  disconnect( &connect_timer_, &QTimer::timeout, this, &ServiceClient::checkServiceReady );
   emit serviceReadyChanged();
 
   if ( waiting_service_calls_.empty() )
@@ -91,6 +101,7 @@ void ServiceClient::checkServiceReady()
     sendRequestAsync( call.request, it->second );
     pending_callbacks_.erase( it );
   }
+  waiting_service_calls_.clear();
   blockSignals( false );
   emit pendingRequestsChanged();
 }
@@ -122,10 +133,7 @@ void ServiceClient::sendRequestAsync( const QVariantMap &req, const QJSValue &ca
     engine_ = qjsEngine( this );
   }
   pending_requests_++;
-  int callback_id = generateInternalCallbackId();
-  while ( pending_callbacks_.find( callback_id ) != pending_callbacks_.end() ) {
-    callback_id = generateInternalCallbackId();
-  }
+  int callback_id = freshId( pending_callbacks_ );
   pending_callbacks_[callback_id] = callback;
   if ( !isServiceReady() ) {
     QML_ROS2_PLUGIN_DEBUG( "Service '%s' not ready, waiting up to %d ms.",
@@ -179,23 +187,15 @@ void ServiceClient::invokeCallback( int id, const QVariant &result )
         "ServiceClient: Failed to get QJSEngine in invokeCallback. Can not invoke callback." );
     return;
   }
-  auto it = pending_callbacks_.find( id );
-  if ( it == pending_callbacks_.end() ) {
+  QJSValue *callback = findPending( pending_callbacks_, id );
+  if ( callback == nullptr ) {
     QML_ROS2_PLUGIN_ERROR(
         "ServiceClient: Could not find pending callback with ID %d in invokeCallback. Can not "
         "invoke callback.",
         id );
     return;
   }
-  QJSValue &callback = it->second;
-  callback.call( { engine->toScriptValue( result ) } );
-  pending_callbacks_.erase( it );
-}
-
-int ServiceClient::generateInternalCallbackId()
-{
-  // Create a unique incrementing internal goal ID
-  static std::atomic<int> current_id = 0;
-  return current_id.fetch_add( 1 );
+  callback->call( { engine->toScriptValue( result ) } );
+  pending_callbacks_.erase( id );
 }
 } // namespace qml_ros2_plugin

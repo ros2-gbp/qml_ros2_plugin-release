@@ -4,6 +4,7 @@
 #include "common.hpp"
 #include "message_comparison.hpp"
 
+#include "qml_ros2_plugin/array.hpp"
 #include "qml_ros2_plugin/babel_fish_dispenser.hpp"
 #include "qml_ros2_plugin/conversion/message_conversions.hpp"
 #include "qml_ros2_plugin/conversion/qml_ros_conversion.hpp"
@@ -15,6 +16,7 @@
 #include <QDateTime>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <limits>
 
 using namespace qml_ros2_plugin;
 using namespace qml_ros2_plugin::conversion;
@@ -185,7 +187,7 @@ TEST( MessageConversion, msgToMapRBF )
     test_message.point_arr.push_back( p );
   }
 
-  CompoundMessage wrapped(
+  auto wrapped = CompoundMessage::make_shared(
       *fish.get_message_type_support( "ros_babel_fish_test_msgs/TestMessage" ),
       std::shared_ptr<void>( &test_message, []( void * ) { /*empty deleter*/ } ) );
   QVariant map = msgToMap( wrapped );
@@ -193,7 +195,7 @@ TEST( MessageConversion, msgToMapRBF )
   CompoundMessage::SharedPtr msg =
       fish.create_message_shared( "ros_babel_fish_test_msgs/TestMessage" );
   EXPECT_TRUE( fillMessage( *msg, map ) );
-  auto &compound = msg->as<CompoundMessage>();
+  const auto &compound = msg->as<CompoundMessage>();
   EXPECT_TRUE( messageEqual( compound, test_message ) );
 
   // Int for duration
@@ -215,9 +217,10 @@ TEST( MessageConversion, msgToMapRBF )
   obtainValueAsReference<QVariantMap>( broken_map )["i32"] = QString( "WRONG" );
   EXPECT_FALSE( fillMessage( *msg, broken_map ) );
 
-  broken_map = msgToMap( wrapped );
-  obtainValueAsReference<QVariantMap>( broken_map )["str"] = 132;
-  EXPECT_FALSE( fillMessage( *msg, broken_map ) );
+  // Removed test case since this can be converted to string and will be done so now.
+  //  broken_map = msgToMap( wrapped );
+  //  obtainValueAsReference<QVariantMap>( broken_map )["str"] = 132;
+  //  EXPECT_FALSE( fillMessage( *msg, broken_map ) );
 
   broken_map = msgToMap( wrapped );
   obtainValueAsReference<QVariantMap>( broken_map )["str"] = QVariantMap();
@@ -235,6 +238,41 @@ TEST( MessageConversion, msgToMapRBF )
   broken_map = msgToMap( wrapped );
   obtainValueAsReference<QVariantMap>( broken_map )["i32"] = QDate( 2019, 11, 4 );
   EXPECT_FALSE( fillMessage( *msg, broken_map ) );
+}
+
+TEST( MessageConversion, int64ArraysReadBackAsNumbers )
+{
+  // int64[]/uint64[] elements must be stored as LongLong/ULongLong. On LP64 the raw long/unsigned
+  // long map to QMetaType::Long/ULong, which QJSEngine can not convert to a JS number, so such
+  // array fields would read back as undefined in QML.
+  BabelFish fish = BabelFishDispenser::getBabelFish();
+  ros_babel_fish_test_msgs::msg::TestArray test_array;
+  // int64s is int64[32] (fixed length), uint64s is uint64[] (dynamic).
+  test_array.int64s[2] = std::numeric_limits<int64_t>::max();
+  test_array.uint64s = { 1, 2, std::numeric_limits<uint64_t>::max() };
+  auto wrapped = CompoundMessage::make_shared(
+      *fish.get_message_type_support( "ros_babel_fish_test_msgs/TestArray" ),
+      std::shared_ptr<void>( &test_array, []( void * ) { /*empty deleter*/ } ) );
+
+  // Eager QVariantList path (msgToMap on an array Message reference -> ArrayToQVariantListConverter).
+  const QVariantList i64 = msgToMap( ( *wrapped )["int64s"] ).toList();
+  const QVariantList u64 = msgToMap( ( *wrapped )["uint64s"] ).toList();
+  ASSERT_GE( i64.size(), 3 );
+  ASSERT_EQ( u64.size(), 3 );
+  EXPECT_EQ( i64[2].userType(), QMetaType::LongLong );
+  EXPECT_EQ( u64[2].userType(), QMetaType::ULongLong );
+  EXPECT_EQ( i64[2].toLongLong(), std::numeric_limits<int64_t>::max() );
+  EXPECT_EQ( u64[2].toULongLong(), std::numeric_limits<uint64_t>::max() );
+
+  // Lazy-wrapped Array path (msgToMap on a Message shared_ptr -> Array::at), the path used by the
+  // subscription and action/service server callbacks.
+  const QVariantMap lazy = msgToMap( wrapped ).toMap();
+  const Array i64_array = lazy["int64s"].value<Array>();
+  const Array u64_array = lazy["uint64s"].value<Array>();
+  ASSERT_GE( i64_array.length(), 3 );
+  ASSERT_EQ( u64_array.length(), 3 );
+  EXPECT_EQ( i64_array.at( 2 ).userType(), QMetaType::LongLong );
+  EXPECT_EQ( u64_array.at( 2 ).userType(), QMetaType::ULongLong );
 }
 
 TEST( MessageConversion, array )
@@ -261,8 +299,9 @@ TEST( MessageConversion, array )
   fillArray( test_array.subarrays_fixed, SEED++ );
   fillArray( test_array.subarrays, SEED++ );
 
-  CompoundMessage wrapped( *fish.get_message_type_support( "ros_babel_fish_test_msgs/TestArray" ),
-                           std::shared_ptr<void>( &test_array, []( void * ) { /*empty deleter*/ } ) );
+  auto wrapped = CompoundMessage::make_shared(
+      *fish.get_message_type_support( "ros_babel_fish_test_msgs/TestArray" ),
+      std::shared_ptr<void>( &test_array, []( void * ) { /*empty deleter*/ } ) );
   QVariant map = msgToMap( wrapped );
   ASSERT_TRUE( mapAndMessageEqual( map, test_array ) );
   CompoundMessage::SharedPtr msg =
@@ -345,21 +384,21 @@ TEST( MessageConversion, array )
   test_array.times.push_back( rclcpp::Time( 45000000 ) );
 
   auto duration_array = map.toMap()["durations"].value<Array>();
-  duration_array.spliceList( 0, 1, { static_cast<uint8_t>( 21 ) } );
+  duration_array.replace( 0, { static_cast<uint8_t>( 21 ) } );
   test_array.durations[0] = rclcpp::Duration::from_seconds( 0.021 );
-  duration_array.spliceList( 1, 1, { static_cast<uint16_t>( 24 ) } );
+  duration_array.replace( 1, { static_cast<uint16_t>( 24 ) } );
   test_array.durations[1] = rclcpp::Duration::from_seconds( 0.024 );
-  duration_array.spliceList( 2, 1, { static_cast<uint32_t>( 27 ) } );
+  duration_array.replace( 2, { static_cast<uint32_t>( 27 ) } );
   test_array.durations[2] = rclcpp::Duration::from_seconds( 0.027 );
-  duration_array.spliceList( 3, 1, { static_cast<qulonglong>( 30 ) } );
+  duration_array.replace( 3, { static_cast<qulonglong>( 30 ) } );
   test_array.durations[3] = rclcpp::Duration::from_seconds( 0.030 );
-  duration_array.spliceList( 4, 1, { static_cast<int8_t>( 33 ) } );
+  duration_array.replace( 4, { static_cast<int8_t>( 33 ) } );
   test_array.durations[4] = rclcpp::Duration::from_seconds( 0.033 );
-  duration_array.spliceList( 5, 1, { static_cast<int16_t>( 36 ) } );
+  duration_array.replace( 5, { static_cast<int16_t>( 36 ) } );
   test_array.durations[5] = rclcpp::Duration::from_seconds( 0.036 );
-  duration_array.spliceList( 6, 1, { static_cast<int32_t>( 39 ) } );
+  duration_array.replace( 6, { static_cast<int32_t>( 39 ) } );
   test_array.durations[6] = rclcpp::Duration::from_seconds( 0.039 );
-  duration_array.spliceList( 7, 1, { static_cast<qlonglong>( 42 ) } );
+  duration_array.replace( 7, { static_cast<qlonglong>( 42 ) } );
   test_array.durations[7] = rclcpp::Duration::from_seconds( 0.042 );
 
   msg = fish.create_message_shared( "ros_babel_fish_test_msgs/TestArray" );
@@ -541,7 +580,6 @@ QtObject {
     ListElement { value: "is" }
     ListElement { value: "a" }
     ListElement { value: "test" }
-
   }
   Component.onCompleted: {
     stringModel.append({ 'x': "An object", 'y': "that's not a string"})

@@ -2,9 +2,9 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 #include "qml_ros2_plugin/publisher.hpp"
+#include "logging.hpp"
 #include "qml_ros2_plugin/babel_fish_dispenser.hpp"
 #include "qml_ros2_plugin/conversion/message_conversions.hpp"
-#include "qml_ros2_plugin/helpers/logging.hpp"
 #include "qml_ros2_plugin/ros2.hpp"
 
 using namespace ros_babel_fish;
@@ -83,7 +83,14 @@ void Publisher::advertise()
     is_advertised_ = true;
     emit advertised();
   } catch ( BabelFishException &ex ) {
-    QML_ROS2_PLUGIN_ERROR( "Failed to create publisher: %s", ex.what() );
+    QML_ROS2_PLUGIN_ERROR( "Failed to create publisher for topic '%s': %s",
+                           topic_.toStdString().c_str(), ex.what() );
+  } catch ( std::exception &ex ) {
+    QML_ROS2_PLUGIN_ERROR( "Failed to create publisher for topic '%s': %s",
+                           topic_.toStdString().c_str(), ex.what() );
+  } catch ( ... ) {
+    QML_ROS2_PLUGIN_ERROR( "Failed to create publisher for topic '%s': Unknown error",
+                           topic_.toStdString().c_str() );
   }
 }
 } // namespace qml_ros2_plugin
