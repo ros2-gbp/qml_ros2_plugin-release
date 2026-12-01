@@ -15,6 +15,7 @@
 #include <ros_babel_fish/babel_fish.hpp>
 #include <ros_babel_fish_test_msgs/msg/test_array.hpp>
 #include <ros_babel_fish_test_msgs/msg/test_message.hpp>
+#include <rosidl_buffer/buffer.hpp>
 
 #include <QDateTime>
 #include <QVariant>
@@ -64,6 +65,16 @@ mapAndMessageEqual( const QVariant &map, const std::vector<ElementType> msg,
     return mapAndMessageEqualArray( map.toList(), msg, path, precision );
   }
   return mapAndMessageEqualArray( map.value<Array>(), msg, path, precision );
+}
+
+// Rolling generates dynamic primitive arrays (e.g. uint8[]) as rosidl::Buffer instead of
+// std::vector. It is a drop-in replacement, so compare it like the std::vector overload above.
+template<typename ElementType>
+::testing::AssertionResult
+mapAndMessageEqual( const QVariant &map, const rosidl::Buffer<ElementType> &msg,
+                    const std::string &path = "msg", double precision = DEFAULT_PRECISION )
+{
+  return mapAndMessageEqual( map, msg.to_vector(), path, precision );
 }
 
 template<typename ElementType, unsigned long N>
@@ -461,9 +472,9 @@ bool valueEqual( const rclcpp::Time &a, const rclcpp::Time &b )
          1E-3; // Should differ at most by less than a millisecond
 }
 
-template<typename T, bool BOUNDED, bool FIXED_LENGTH, typename ContainerType>
+template<typename T, ArraySize SIZE, typename ContainerType>
 typename std::enable_if<!std::is_same<T, Message>::value, ::testing::AssertionResult>::type
-messageEqual( const ArrayMessage_<T, BOUNDED, FIXED_LENGTH> &arr, const ContainerType &msg,
+messageEqual( const ArrayMessage_<T, SIZE> &arr, const ContainerType &msg,
               const std::string &path = "msg", double = DEFAULT_PRECISION )
 {
   if ( arr.size() != msg.size() )
@@ -480,8 +491,8 @@ messageEqual( const ArrayMessage_<T, BOUNDED, FIXED_LENGTH> &arr, const Containe
   return ::testing::AssertionSuccess();
 }
 
-template<bool BOUNDED, bool FIXED_LENGTH, typename ContainerType>
-::testing::AssertionResult messageEqual( const CompoundArrayMessage_<BOUNDED, FIXED_LENGTH> &arr,
+template<ArraySize SIZE, typename ContainerType>
+::testing::AssertionResult messageEqual( const CompoundArrayMessage_<SIZE> &arr,
                                          const ContainerType &msg, const std::string &path,
                                          double precision = DEFAULT_PRECISION )
 {

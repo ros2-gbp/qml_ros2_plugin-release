@@ -2,9 +2,9 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 #include "qml_ros2_plugin/subscription.hpp"
-#include "logging.hpp"
 #include "qml_ros2_plugin/babel_fish_dispenser.hpp"
 #include "qml_ros2_plugin/conversion/message_conversions.hpp"
+#include "qml_ros2_plugin/helpers/logging.hpp"
 #include "qml_ros2_plugin/ros2.hpp"
 #include <mutex>
 
@@ -169,15 +169,14 @@ void Subscription::try_subscribe()
             if ( instance )
               instance->messageCallback( msg );
           },
-          nullptr, {}, std::chrono::nanoseconds( 0 ) );
+          {}, std::chrono::nanoseconds( 0 ) );
     } else {
       subscription_ = babel_fish_.create_subscription(
           *node, topic_.toStdString(), user_message_type_.toStdString(), qos_.rclcppQoS(),
           [instance]( ros_babel_fish::CompoundMessage::SharedPtr msg ) {
             if ( instance )
               instance->messageCallback( msg );
-          },
-          nullptr, {} );
+          });
     }
   } catch ( const std::exception &e ) {
     QML_ROS2_PLUGIN_ERROR( "Failed to create subscription for topic '%s': %s",
@@ -237,7 +236,7 @@ void Subscription::updateMessage()
   if ( message_queue_.empty() )
     return;
   for ( const auto &msg : message_queue_ ) {
-    message_ = msgToMap( msg );
+    message_ = msgToMap( *msg );
     emit messageChanged();
     emit newMessage( message_ );
   }

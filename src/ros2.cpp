@@ -2,10 +2,10 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 #include "qml_ros2_plugin/ros2.hpp"
-#include "logging.hpp"
 #include "qml_ros2_plugin/action_client.hpp"
 #include "qml_ros2_plugin/babel_fish_dispenser.hpp"
 #include "qml_ros2_plugin/conversion/message_conversions.hpp"
+#include "qml_ros2_plugin/helpers/logging.hpp"
 #include "qml_ros2_plugin/publisher.hpp"
 #include "qml_ros2_plugin/qos.hpp"
 #include "qml_ros2_plugin/service_client.hpp"
@@ -193,9 +193,6 @@ QStringList Ros2Qml::queryTopics( const QString &datatype ) const
   QStringList result;
   std::string std_datatype = toFullyQualifiedDatatype( datatype.toStdString() );
   for ( const auto &[topic, types] : topics_and_types ) {
-    if ( topic.find( "/_action/" ) != std::string::npos ) {
-      continue;
-    }
     if ( !std_datatype.empty() &&
          std::find( types.begin(), types.end(), std_datatype ) == types.end() )
       continue;
@@ -477,20 +474,6 @@ QString Ros2QmlSingletonWrapper::getNamespace()
   if ( !isInitialized() )
     return {};
   return QString::fromStdString( Ros2Qml::getInstance().node()->get_namespace() );
-}
-
-bool Ros2QmlSingletonWrapper::isValidTopic( const QString &topic ) const
-{
-  int validation_result;
-  size_t invalid_index;
-  rcl_ret_t ret =
-      rcl_validate_topic_name( topic.toStdString().c_str(), &validation_result, &invalid_index );
-  if ( ret != RCL_RET_OK ) {
-    QML_ROS2_PLUGIN_ERROR( "Failed to validate topic name '%s': %s", topic.toStdString().c_str(),
-                           rcl_get_error_string().str );
-    return false;
-  }
-  return validation_result == RCL_TOPIC_NAME_VALID;
 }
 
 QStringList Ros2QmlSingletonWrapper::queryTopics( const QString &datatype ) const
