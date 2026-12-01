@@ -1,3 +1,26 @@
+## qml_ros2_plugin (jazzy) - 2.26.120-1
+
+The packages in the `qml_ros2_plugin` repository were released into the `jazzy` distro by running `/usr/bin/bloom-release --rosdistro jazzy qml_ros2_plugin` on `Tue, 01 Dec 2026 10:24:58 -0000`
+
+The `qml_ros2_plugin` package was released.
+
+Version of package(s) in repository `qml_ros2_plugin`:
+
+- upstream repository: https://github.com/StefanFabian/qml_ros2_plugin.git
+- release repository: https://github.com/ros2-gbp/qml_ros2_plugin-release.git
+- rosdistro version: `2.26.30-1`
+- old version: `2.26.30-1`
+- new version: `2.26.120-1`
+
+Versions of tools used:
+
+- bloom version: `0.14.4`
+- catkin_pkg version: `1.1.1`
+- rosdep version: `0.27.0`
+- rosdistro version: `1.1.0`
+- vcstools version: `0.1.42`
+
+
 ## qml_ros2_plugin (kilted) - 3.26.31-1
 
 The packages in the `qml_ros2_plugin` repository were released into the `kilted` distro by running `/usr/bin/bloom-release --rosdistro kilted --edit-track qml_ros2_plugin` on `Tue, 10 Mar 2026 10:25:51 -0000`
